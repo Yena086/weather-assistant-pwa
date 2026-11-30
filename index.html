@@ -992,6 +992,59 @@
             }
         };
 
+        function urlBase64ToUint8Array(base64String) {
+            const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+            const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+            const rawData = window.atob(base64);
+            return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)));
+        }
+
+        async function subscribeAndSyncPush(settingsSnapshot = {}) {
+            if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+                throw new Error('이 브라우저는 웹 푸시 알림을 지원하지 않습니다.');
+            }
+
+            const permission = await Notification.requestPermission();
+            if (permission !== 'granted') {
+                throw new Error('알림 권한이 허용되지 않았습니다. 브라우저/앱 알림 설정을 확인해 주세요.');
+            }
+
+            const registration = await navigator.serviceWorker.ready;
+            const keyRes = await fetch('/.netlify/functions/vapid-public-key');
+            if (!keyRes.ok) {
+                throw new Error('VAPID 공개키를 불러오지 못했습니다.');
+            }
+            const { publicKey } = await keyRes.json();
+
+            let subscription = await registration.pushManager.getSubscription();
+            if (!subscription) {
+                subscription = await registration.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: urlBase64ToUint8Array(publicKey),
+                });
+            }
+
+            const subRes = await fetch('/.netlify/functions/subscribe', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    subscription,
+                    settings: {
+                        alertEnabled: Boolean(settingsSnapshot.alertEnabled),
+                        alarms: Array.isArray(settingsSnapshot.alarms) ? settingsSnapshot.alarms : [],
+                        tone: settingsSnapshot.tone || 'polite',
+                    },
+                }),
+            });
+
+            if (!subRes.ok) {
+                const errData = await subRes.json().catch(() => ({}));
+                throw new Error(errData.error || '구독 정보를 서버에 저장하지 못했습니다.');
+            }
+
+            return subRes.json();
+        }
+
         let appSettings = {
             tone: 'polite',
             emailTone: 'polite',
@@ -1243,7 +1296,7 @@
             }
         }
 
-        function handleAlertEnabledChange() {
+        async function handleAlertEnabledChange() {
             const enabled = document.getElementById('alertEnabledInput').checked;
             appSettings.alertEnabled = enabled;
 
@@ -1284,6 +1337,21 @@
             if (!enabled) {
                 closeTimePopup(false);
                 clearValidationErrors();
+                return;
+            }
+
+            try {
+                await subscribeAndSyncPush(appSettings);
+            } catch (err) {
+                document.getElementById('alertEnabledInput').checked = false;
+                appSettings.alertEnabled = false;
+                persistSettings();
+                await handleAlertEnabledChange();
+                const feedback = document.getElementById('saveFeedback');
+                if (feedback) {
+                    feedback.classList.add('error');
+                    feedback.innerText = err.message || '푸시 알림 설정에 실패했습니다.';
+                }
             }
         }
 
@@ -1424,6 +1492,13 @@
             appSettings.email = emailVal;
 
             persistSettings();
+
+            if (enabled) {
+                subscribeAndSyncPush(appSettings).catch((err) => {
+                    feedback.classList.add('error');
+                    feedback.innerText = `로컬 저장됨 · 푸시 동기화 오류: ${err.message}`;
+                });
+            }
 
             feedback.classList.remove('error');
             feedback.innerText = '설정이 반영되었습니다.';
