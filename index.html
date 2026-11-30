@@ -427,13 +427,6 @@
             color: var(--error-color);
         }
 
-        .email-sub-guide {
-            font-size: 0.75rem;
-            color: var(--text-sub);
-            margin-bottom: 8px;
-            line-height: 1.35;
-        }
-
         .tone-options {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
@@ -652,19 +645,12 @@
             background-color: var(--card-bg);
         }
 
-        .settings-input:disabled {
-            background-color: #f1f5f9;
-            cursor: not-allowed;
-        }
-
         .field-invalid .settings-label,
-        .field-invalid .time-picker-trigger,
-        .field-invalid .settings-input {
+        .field-invalid .time-picker-trigger {
             color: var(--error-color);
             border-color: var(--error-color);
         }
 
-        .field-invalid .settings-input,
         .field-invalid .time-picker-trigger {
             background-color: #fef2f2;
         }
@@ -851,9 +837,9 @@
             <!-- 3. 환경설정 화면 -->
             <div id="settingsView" class="view-section">
                 <div class="settings-card">
-                    <!-- 1. 말투 설정 (본 화면 전용) -->
+                    <!-- 1. 말투 설정 -->
                     <div class="settings-group">
-                        <label class="settings-label">1. 말투 설정 (본 화면)</label>
+                        <label class="settings-label">1. 말투 설정</label>
                         <div class="tone-options">
                             <button type="button" class="tone-btn active" data-screen-tone="polite" onclick="selectScreenTone('polite')">정중함</button>
                             <button type="button" class="tone-btn" data-screen-tone="friendly" onclick="selectScreenTone('friendly')">친근함</button>
@@ -862,22 +848,11 @@
                         <p id="toneExampleText" class="tone-example"></p>
                     </div>
 
-                    <!-- 1-2. 이메일 전용 말투 설정 -->
-                    <div class="settings-group">
-                        <label class="settings-label">1-2. 이메일 전용 말투 설정</label>
-                        <div class="tone-options">
-                            <button type="button" class="tone-btn" data-email-tone="polite" onclick="selectEmailTone('polite')">정중체</button>
-                            <button type="button" class="tone-btn" data-email-tone="friendly" onclick="selectEmailTone('friendly')">친근체</button>
-                            <button type="button" class="tone-btn" data-email-tone="direct" onclick="selectEmailTone('direct')">음슴체</button>
-                        </div>
-                        <p id="emailToneExampleText" class="tone-example"></p>
-                    </div>
-
-                    <!-- 2. 알림 활성화 -->
+                    <!-- 2. 앱푸시 알림 활성화 -->
                     <div class="settings-group">
                         <label class="settings-label">2. 알림 활성화</label>
                         <div class="toggle-row">
-                            <span class="toggle-label-text">이메일 알림 사용</span>
+                            <span class="toggle-label-text">앱푸시 알림 사용</span>
                             <label class="switch">
                                 <input type="checkbox" id="alertEnabledInput" onchange="handleAlertEnabledChange()">
                                 <span class="slider"></span>
@@ -932,17 +907,6 @@
                         </div>
                     </div>
 
-                    <!-- 5. 알람을 받을 이메일 주소 -->
-                    <div id="emailSection" class="settings-group dependent-section">
-                        <div class="settings-label-row">
-                            <label class="settings-label" id="emailLabel" for="emailInput">5. 알람을 받을 이메일 주소</label>
-                            <span id="emailRequiredBadge" class="required-badge" style="display: none;">*필수입력</span>
-                        </div>
-                        <p class="email-sub-guide">이 이메일 주소로 알람이 전송됩니다.</p>
-                        <input type="email" id="emailInput" class="settings-input" placeholder="example@domain.com" oninput="clearEmailValidationState()">
-                        <div id="emailErrorText" class="field-error-text" role="alert"></div>
-                    </div>
-
                     <button type="button" class="save-btn" onclick="saveSettings()">저장</button>
                     <div id="saveFeedback" class="save-feedback" aria-live="polite"></div>
                 </div>
@@ -977,17 +941,14 @@
         const TONE_META = {
             polite: {
                 screenLabel: '정중함',
-                emailLabel: '정중체',
                 example: '정중한 말투로 오늘의 날씨를 알려드리겠습니다.'
             },
             friendly: {
                 screenLabel: '친근함',
-                emailLabel: '친근체',
                 example: '오늘의 날씨를 알려드릴게요!'
             },
             direct: {
                 screenLabel: '음슴체',
-                emailLabel: '음슴체',
                 example: '명사형 종결 말투를 사용함.'
             }
         };
@@ -1033,6 +994,9 @@
                         alertEnabled: Boolean(settingsSnapshot.alertEnabled),
                         alarms: Array.isArray(settingsSnapshot.alarms) ? settingsSnapshot.alarms : [],
                         tone: settingsSnapshot.tone || 'polite',
+                        includeUv: Boolean(settingsSnapshot.includeUv),
+                        includeHumidity: Boolean(settingsSnapshot.includeHumidity),
+                        includeDust: Boolean(settingsSnapshot.includeDust),
                     },
                 }),
             });
@@ -1047,14 +1011,12 @@
 
         let appSettings = {
             tone: 'polite',
-            emailTone: 'polite',
             alertEnabled: false,
             selectedTime: DEFAULT_ALARM_TIME,
             alarms: [],
             includeUv: true,
             includeHumidity: true,
-            includeDust: false,
-            email: ''
+            includeDust: false
         };
 
         let lastWeatherData = null;
@@ -1190,15 +1152,14 @@
                 if (raw !== null) {
                     const parsed = JSON.parse(raw);
                     const screenTone = TONE_META[parsed.tone] ? parsed.tone : 'polite';
-                    const emailTone = TONE_META[parsed.emailTone] ? parsed.emailTone : screenTone;
                     appSettings = {
-                        ...appSettings,
-                        ...parsed,
                         tone: screenTone,
-                        emailTone: emailTone,
                         alertEnabled: Boolean(parsed.alertEnabled),
                         selectedTime: parsed.selectedTime || parsed.alertTime || DEFAULT_ALARM_TIME,
-                        alarms: Array.isArray(parsed.alarms) ? parsed.alarms : []
+                        alarms: Array.isArray(parsed.alarms) ? parsed.alarms : [],
+                        includeUv: parsed.includeUv !== undefined ? Boolean(parsed.includeUv) : true,
+                        includeHumidity: parsed.includeHumidity !== undefined ? Boolean(parsed.includeHumidity) : true,
+                        includeDust: Boolean(parsed.includeDust)
                     };
                     if (!localStorage.getItem(STORAGE_KEY)) {
                         persistSettings();
@@ -1212,51 +1173,35 @@
 
         function clearValidationErrors() {
             const alarmSec = document.getElementById('alarmAddSection');
-            const emailSec = document.getElementById('emailSection');
             const alarmErr = document.getElementById('alarmErrorText');
-            const emailErr = document.getElementById('emailErrorText');
             const feedback = document.getElementById('saveFeedback');
 
-            alarmSec.classList.remove('field-invalid');
-            emailSec.classList.remove('field-invalid');
-            alarmErr.innerText = '';
-            alarmErr.classList.remove('visible');
-            emailErr.innerText = '';
-            emailErr.classList.remove('visible');
-            feedback.classList.remove('error');
-        }
-
-        function clearEmailValidationState() {
-            const emailSec = document.getElementById('emailSection');
-            const emailErr = document.getElementById('emailErrorText');
-            emailSec.classList.remove('field-invalid');
-            emailErr.innerText = '';
-            emailErr.classList.remove('visible');
+            if (alarmSec) alarmSec.classList.remove('field-invalid');
+            if (alarmErr) {
+                alarmErr.innerText = '';
+                alarmErr.classList.remove('visible');
+            }
+            if (feedback) feedback.classList.remove('error');
         }
 
         function setFieldError(sectionId, errorId, message) {
             const sec = document.getElementById(sectionId);
             const errEl = document.getElementById(errorId);
-            sec.classList.add('field-invalid');
-            errEl.innerText = message;
-            errEl.classList.add('visible');
-        }
-
-        function isValidEmailFormat(email) {
-            if (!email || !email.includes('@')) return false;
-            return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+            if (sec) sec.classList.add('field-invalid');
+            if (errEl) {
+                errEl.innerText = message;
+                errEl.classList.add('visible');
+            }
         }
 
         function applySettingsToUI() {
             selectScreenTone(appSettings.tone, false);
-            selectEmailTone(appSettings.emailTone, false);
             document.getElementById('alertEnabledInput').checked = Boolean(appSettings.alertEnabled);
             document.getElementById('selectedTimeLabel').innerText = appSettings.selectedTime || DEFAULT_ALARM_TIME;
             document.getElementById('popupTimeInput').value = appSettings.selectedTime || DEFAULT_ALARM_TIME;
             document.getElementById('includeUvInput').checked = Boolean(appSettings.includeUv);
             document.getElementById('includeHumidityInput').checked = Boolean(appSettings.includeHumidity);
             document.getElementById('includeDustInput').checked = Boolean(appSettings.includeDust);
-            document.getElementById('emailInput').value = appSettings.email || '';
 
             clearValidationErrors();
             renderAlarmList();
@@ -1281,29 +1226,13 @@
             }
         }
 
-        function selectEmailTone(tone, shouldPersist = true) {
-            if (!TONE_META[tone]) tone = 'polite';
-            appSettings.emailTone = tone;
-
-            document.querySelectorAll('[data-email-tone]').forEach(btn => {
-                btn.classList.toggle('active', btn.dataset.emailTone === tone);
-            });
-
-            document.getElementById('emailToneExampleText').innerText = TONE_META[tone].example;
-
-            if (shouldPersist) {
-                persistSettings();
-            }
-        }
-
         async function handleAlertEnabledChange() {
             const enabled = document.getElementById('alertEnabledInput').checked;
             appSettings.alertEnabled = enabled;
 
             const sections = [
                 document.getElementById('alarmAddSection'),
-                document.getElementById('alarmContentSection'),
-                document.getElementById('emailSection')
+                document.getElementById('alarmContentSection')
             ];
 
             sections.forEach(sec => {
@@ -1313,17 +1242,14 @@
             });
 
             const alarmReqBadge = document.getElementById('alarmRequiredBadge');
-            const emailReqBadge = document.getElementById('emailRequiredBadge');
             if (alarmReqBadge) alarmReqBadge.style.display = enabled ? 'inline' : 'none';
-            if (emailReqBadge) emailReqBadge.style.display = enabled ? 'inline' : 'none';
 
             const controls = [
                 document.getElementById('timePickerTriggerBtn'),
                 document.querySelector('.add-alarm-btn'),
                 document.getElementById('includeUvInput'),
                 document.getElementById('includeHumidityInput'),
-                document.getElementById('includeDustInput'),
-                document.getElementById('emailInput')
+                document.getElementById('includeDustInput')
             ];
 
             controls.forEach(ctrl => {
@@ -1450,38 +1376,16 @@
             clearValidationErrors();
 
             const enabled = document.getElementById('alertEnabledInput').checked;
-            const emailVal = document.getElementById('emailInput').value.trim();
             const feedback = document.getElementById('saveFeedback');
 
             if (saveFeedbackTimer) {
                 clearTimeout(saveFeedbackTimer);
             }
 
-            if (enabled) {
-                let hasValidationError = false;
-
-                if (!Array.isArray(appSettings.alarms) || appSettings.alarms.length === 0) {
-                    setFieldError('alarmAddSection', 'alarmErrorText', '알람 시각을 1개 이상 추가해 주세요.');
-                    hasValidationError = true;
-                }
-
-                if (!emailVal) {
-                    setFieldError('emailSection', 'emailErrorText', '이메일 주소를 입력해 주세요.');
-                    hasValidationError = true;
-                } else if (!isValidEmailFormat(emailVal)) {
-                    setFieldError('emailSection', 'emailErrorText', '유효하지 않은 형식입니다.');
-                    hasValidationError = true;
-                }
-
-                if (hasValidationError) {
-                    feedback.classList.add('error');
-                    feedback.innerText = '필수 입력 항목 또는 이메일 형식을 확인해 주세요.';
-                    return;
-                }
-            } else if (emailVal && !isValidEmailFormat(emailVal)) {
-                setFieldError('emailSection', 'emailErrorText', '유효하지 않은 형식입니다.');
+            if (enabled && (!Array.isArray(appSettings.alarms) || appSettings.alarms.length === 0)) {
+                setFieldError('alarmAddSection', 'alarmErrorText', '알람 시각을 1개 이상 추가해 주세요.');
                 feedback.classList.add('error');
-                feedback.innerText = '유효하지 않은 형식입니다.';
+                feedback.innerText = '필수 입력 항목을 확인해 주세요.';
                 return;
             }
 
@@ -1489,7 +1393,6 @@
             appSettings.includeUv = document.getElementById('includeUvInput').checked;
             appSettings.includeHumidity = document.getElementById('includeHumidityInput').checked;
             appSettings.includeDust = document.getElementById('includeDustInput').checked;
-            appSettings.email = emailVal;
 
             persistSettings();
 
