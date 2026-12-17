@@ -44,6 +44,46 @@ function makeRecordKey(endpoint) {
   return `weather_push:sub:${encoded}`;
 }
 
+function getSeoulHourSlotKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+
+  const map = {};
+  parts.forEach((p) => {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  });
+
+  return `${map.year}-${map.month}-${map.day}T${map.hour}:00`;
+}
+
+function findHourIndexByTimeArray(times) {
+  if (!Array.isArray(times) || times.length === 0) {
+    return 0;
+  }
+
+  const targetKey = getSeoulHourSlotKey();
+  const exactIdx = times.findIndex((t) => typeof t === 'string' && t.slice(0, 16) === targetKey);
+  if (exactIdx !== -1) {
+    return exactIdx;
+  }
+
+  const targetComparable = targetKey.replace('T', ' ');
+  const nextIdx = times.findIndex(
+    (t) => typeof t === 'string' && t.slice(0, 16).replace('T', ' ') >= targetComparable
+  );
+  if (nextIdx !== -1) {
+    return nextIdx;
+  }
+
+  return Math.min(new Date().getHours(), times.length - 1);
+}
+
 function getCurrentKstHm(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: TIMEZONE,
@@ -59,124 +99,153 @@ function getCurrentKstHm(date = new Date()) {
   return `${map.hour}:${map.minute}`;
 }
 
-function normalizeTone(rawTone) {
-  if (rawTone === 'direct' || rawTone === '음슴체') return 'direct';
-  if (rawTone === 'friendly' || rawTone === '친근함') return 'friendly';
-  return 'polite';
+function getWeatherInfo(code) {
+  if (code === 0) return { text: '맑음', isSnow: false, isRain: false };
+  if ([1, 2].includes(code)) return { text: '구름 조금', isSnow: false, isRain: false };
+  if (code === 3) return { text: '흐림', isSnow: false, isRain: false };
+  if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) return { text: '비', isSnow: false, isRain: true };
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return { text: '눈', isSnow: true, isRain: false };
+  if ([45, 48].includes(code)) return { text: '안개', isSnow: false, isRain: false };
+  return { text: '기타 날씨', isSnow: false, isRain: false };
 }
 
-function getOutfitAndItemGuide(temp, tone) {
-  if (typeof temp !== 'number') {
-    if (tone === 'direct') return '날씨 정보 확인 및 외출 채비 필요';
-    if (tone === 'friendly') return '오늘 날씨랑 옷차림 꼭 확인해 보세요~';
-    return '오늘 날씨와 옷차림을 확인해 주세요.';
+function getDustGradeOnly(airData) {
+  const hourly = airData?.hourly;
+  if (!hourly || !Array.isArray(hourly.time) || hourly.time.length === 0) {
+    return '보통';
   }
 
-  if (tone === 'direct') {
-    if (temp <= 0) return '영하권 추위, 두꺼운 패딩·방한용품 필수';
-    if (temp < 5) return '추운 기온, 패딩·코트 및 방한용품 필요';
-    if (temp < 15) return '쌀쌀한 기온, 자켓·코트 등 겉옷 필요';
-    if (temp < 23) return '선선한 기온, 가벼운 겉옷·긴바지 적합';
-    return '더운 기온, 시원한 복장·수분 보충 필요';
+  const idx = findHourIndexByTimeArray(hourly.time);
+  const pm10 = typeof hourly.pm10?.[idx] === 'number' && !Number.isNaN(hourly.pm10[idx])
+    ? hourly.pm10[idx]
+    : null;
+  const pm25 = typeof hourly.pm2_5?.[idx] === 'number' && !Number.isNaN(hourly.pm2_5[idx])
+    ? hourly.pm2_5[idx]
+    : null;
+
+  if (pm10 === null && pm25 === null) {
+    return '보통';
   }
 
-  if (tone === 'friendly') {
-    if (temp <= 0) return '영하권 추위예요! 두꺼운 패딩 꼭 챙기세요~';
-    if (temp < 5) return '날씨가 꽤 추워요! 따뜻한 외투 챙기세요~';
-    if (temp < 15) return '쌀쌀한 기온이에요~ 겉옷 꼭 챙기세요!';
-    if (temp < 23) return '선선하고 기분 좋은 기온이에요~ 겉옷 챙기세요!';
-    return '기온이 높아서 더워요! 시원한 옷차림 챙기세요~';
+  let score = 0;
+  if (pm25 !== null) {
+    if (pm25 > 75) score = Math.max(score, 3);
+    else if (pm25 > 35) score = Math.max(score, 2);
+    else if (pm25 > 15) score = Math.max(score, 1);
+  }
+  if (pm10 !== null) {
+    if (pm10 > 150) score = Math.max(score, 3);
+    else if (pm10 > 80) score = Math.max(score, 2);
+    else if (pm10 > 30) score = Math.max(score, 1);
   }
 
-  if (temp <= 0) return '영하권 추위입니다. 두꺼운 패딩과 방한용품을 챙겨 주세요.';
-  if (temp < 5) return '기온이 낮아 춥습니다. 따뜻한 외투를 챙겨 주세요.';
-  if (temp < 15) return '쌀쌀한 날씨입니다. 자켓이나 코트 등 겉옷을 챙겨 주세요.';
-  if (temp < 23) return '선선한 날씨입니다. 가벼운 겉옷을 준비해 주세요.';
-  return '기온이 높고 더운 날씨입니다. 시원한 복장과 수분을 챙겨 주세요.';
+  return ['좋음', '보통', '나쁨', '매우 나쁨'][score];
 }
 
-async function fetchWeatherAndAir(includeDust) {
+async function fetchWeatherAndAir() {
   const weatherUrl =
     `https://api.open-meteo.com/v1/forecast` +
     `?latitude=${LATITUDE}&longitude=${LONGITUDE}` +
-    `&current=temperature_2m,relative_humidity_2m,precipitation,weather_code` +
-    `&daily=temperature_2m_max,temperature_2m_min,uv_index_max` +
+    `&current=temperature_2m,precipitation,weather_code` +
+    `&hourly=precipitation_probability` +
+    `&daily=temperature_2m_max,temperature_2m_min,uv_index_max,weather_code` +
     `&timezone=${encodeURIComponent(TIMEZONE)}`;
 
-  const weatherRes = await fetch(weatherUrl);
-  if (!weatherRes.ok) {
-    throw new Error(`날씨 조회 실패 (HTTP ${weatherRes.status})`);
-  }
-  const weatherData = await weatherRes.json();
+  const airUrl =
+    `https://air-quality-api.open-meteo.com/v1/air-quality` +
+    `?latitude=${LATITUDE}&longitude=${LONGITUDE}` +
+    `&hourly=pm10,pm2_5` +
+    `&timezone=${encodeURIComponent(TIMEZONE)}`;
 
-  let dustText = null;
-  if (includeDust) {
-    try {
-      const airUrl =
-        `https://air-quality-api.open-meteo.com/v1/air-quality` +
-        `?latitude=${LATITUDE}&longitude=${LONGITUDE}` +
-        `&hourly=pm10,pm2_5` +
-        `&timezone=${encodeURIComponent(TIMEZONE)}`;
-      const airRes = await fetch(airUrl);
-      if (airRes.ok) {
-        const airData = await airRes.json();
-        const pm10 = airData?.hourly?.pm10?.[0];
-        const pm25 = airData?.hourly?.pm2_5?.[0];
-        if (typeof pm10 === 'number' || typeof pm25 === 'number') {
-          dustText = `미세먼지 PM10 ${pm10 ?? '-'}·PM2.5 ${pm25 ?? '-'}`;
-        }
-      }
-    } catch (_) {
-      // 대기질 조회 실패 시 기본 날씨 알림 발송은 계속 진행
+  const [weatherRes, airRes] = await Promise.allSettled([
+    fetch(weatherUrl),
+    fetch(airUrl),
+  ]);
+
+  if (weatherRes.status !== 'fulfilled' || !weatherRes.value.ok) {
+    const code = weatherRes.status === 'fulfilled' ? `HTTP ${weatherRes.value.status}` : '네트워크 오류';
+    throw new Error(`날씨 조회 실패 (${code})`);
+  }
+
+  const weatherData = await weatherRes.value.json();
+  let airData = null;
+  if (airRes.status === 'fulfilled' && airRes.value.ok) {
+    airData = await airRes.value.json();
+  }
+
+  return { weatherData, airData };
+}
+
+function buildPushPayload(weatherData, airData) {
+  const current = weatherData?.current || {};
+  const daily = weatherData?.daily || {};
+  const hourly = weatherData?.hourly || {};
+
+  const temp = typeof current.temperature_2m === 'number' ? current.temperature_2m : null;
+  const minT = typeof daily.temperature_2m_min?.[0] === 'number' ? daily.temperature_2m_min[0] : null;
+  const maxT = typeof daily.temperature_2m_max?.[0] === 'number' ? daily.temperature_2m_max[0] : null;
+  const uvMax = typeof daily.uv_index_max?.[0] === 'number' ? daily.uv_index_max[0] : null;
+
+  const weather = getWeatherInfo(current.weather_code);
+  const hasSnow = weather.isSnow || [71, 73, 75, 77, 85, 86].includes(daily.weather_code?.[0]);
+  const hasRain = weather.isRain || (typeof current.precipitation === 'number' && current.precipitation > 0);
+
+  const hourIdx = findHourIndexByTimeArray(hourly.time);
+  const rainProb = Array.isArray(hourly.precipitation_probability)
+    ? (hourly.precipitation_probability[hourIdx] ?? hourly.precipitation_probability[0] ?? 0)
+    : 0;
+  const highRainProb = typeof rainProb === 'number' && rainProb >= 60;
+  const isRainy = hasRain || highRainProb;
+
+  const dustGrade = getDustGradeOnly(airData);
+  const isBadDust = dustGrade === '나쁨' || dustGrade === '매우 나쁨';
+
+  const clothes = [];
+  const items = [];
+
+  if (temp !== null) {
+    if (temp <= 0) {
+      clothes.push('두꺼운 패딩', '목도리');
+      items.push('보온 텀블러');
+    } else if (temp < 5) {
+      clothes.push('패딩 또는 두꺼운 코트', '목도리');
+      items.push('보습 립밤');
+    } else if (temp < 15) {
+      clothes.push('자켓, 가디건 또는 코트', '긴팔');
+    } else if (temp < 23) {
+      clothes.push('가벼운 겉옷', '긴바지');
+    } else {
+      clothes.push('반팔 또는 얇은 옷');
+      items.push('생수');
     }
   }
 
-  return { weatherData, dustText };
-}
-
-function buildPushPayload(weatherData, dustText, settings = {}) {
-  const tone = normalizeTone(settings.tone);
-  const includeUv = settings.includeUv !== undefined ? Boolean(settings.includeUv) : true;
-  const includeHumidity =
-    settings.includeHumidity !== undefined ? Boolean(settings.includeHumidity) : true;
-  const includeDust = Boolean(settings.includeDust);
-
-  const temp = weatherData?.current?.temperature_2m;
-  const humidity = weatherData?.current?.relative_humidity_2m;
-  const minT = weatherData?.daily?.temperature_2m_min?.[0];
-  const maxT = weatherData?.daily?.temperature_2m_max?.[0];
-  const uvMax = weatherData?.daily?.uv_index_max?.[0];
-
-  const optionalParts = [];
-  if (includeUv && uvMax !== undefined && uvMax !== null) {
-    optionalParts.push(tone === 'direct' ? `자외선 최고 ${uvMax}` : `자외선 지수 ${uvMax}`);
+  if (isRainy) {
+    items.unshift('우산');
   }
-  if (includeHumidity && humidity !== undefined && humidity !== null) {
-    optionalParts.push(`습도 ${humidity}%`);
+  if (hasSnow) {
+    items.push('장갑');
   }
-  if (includeDust && dustText) {
-    optionalParts.push(dustText);
+  if (uvMax !== null && uvMax >= 8) {
+    items.push('자외선 차단제', '양산');
+  } else if (uvMax !== null && uvMax >= 6) {
+    items.push('자외선 차단제');
+  }
+  if (isBadDust) {
+    items.push('마스크');
   }
 
-  const guide = getOutfitAndItemGuide(temp, tone);
-  const extrasJoined = optionalParts.length ? ` · ${optionalParts.join(' · ')}` : '';
+  const safeClothes = [...new Set(clothes)];
+  const safeItems = [...new Set(items)].filter((item) => !item.includes('목도리'));
 
-  const title =
-    tone === 'direct'
-      ? '오늘의 날씨 요약'
-      : tone === 'friendly'
-        ? '오늘의 날씨 비서~'
-        : '오늘의 날씨 비서';
+  const rainNotice = isRainy ? '비가 내리니 우산을 챙기세요' : '';
+  const weatherSummary = `현재 ${temp ?? '-'}°C (최고 ${maxT ?? '-'}°C / 최저 ${minT ?? '-'}°C), 날씨: ${weather.text}, 미세먼지: ${dustGrade}`;
+  const guideSummary = `추천 옷차림: ${safeClothes.length ? safeClothes.join(', ') : '기본 차림'} / 준비물: ${safeItems.length ? safeItems.join(', ') : '없음'}`;
 
-  const body =
-    tone === 'direct'
-      ? `서울 현재 ${temp ?? '-'}°C (최저 ${minT ?? '-'}° / 최고 ${maxT ?? '-'}°)${extrasJoined} · ${guide}`
-      : tone === 'friendly'
-        ? `오늘 서울 현재 ${temp ?? '-'}°C (최저 ${minT ?? '-'}° / 최고 ${maxT ?? '-'}°)${extrasJoined}! ${guide}`
-        : `서울 현재 ${temp ?? '-'}°C (최저 ${minT ?? '-'}° / 최고 ${maxT ?? '-'}°)${extrasJoined}. ${guide}`;
+  const body = [rainNotice, weatherSummary, guideSummary].filter(Boolean).join(' · ');
 
   return JSON.stringify({
-    title,
+    title: '오늘의 날씨 비서',
     body,
     url: './index.html',
   });
@@ -207,8 +276,8 @@ export default async (request) => {
         continue;
       }
 
-      const { weatherData, dustText } = await fetchWeatherAndAir(Boolean(settings.includeDust));
-      const payload = buildPushPayload(weatherData, dustText, settings);
+      const { weatherData, airData } = await fetchWeatherAndAir();
+      const payload = buildPushPayload(weatherData, airData);
 
       try {
         await webpush.sendNotification(record.subscription, payload);
