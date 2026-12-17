@@ -1,4 +1,4 @@
-const CACHE_NAME = 'weather-assistant-pwa-v3';
+const CACHE_NAME = 'weather-assistant-pwa-v4';
 const APP_SHELL = [
   './',
   './index.html',
@@ -61,7 +61,6 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// 푸시 알림 수신 시 스마트폰 알림 표시
 self.addEventListener('push', (event) => {
   let payload = {
     title: '오늘의 날씨 비서',
@@ -88,7 +87,6 @@ self.addEventListener('push', (event) => {
   );
 });
 
-// 알림 클릭 시 앱 열기 또는 포커스
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const targetUrl = event.notification?.data?.url || './index.html';
